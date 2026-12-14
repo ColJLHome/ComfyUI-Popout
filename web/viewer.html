@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Latest image</title>
+<style>
+  :root {
+    --bg: #111214;
+    --fg: #e8e8ea;
+    --muted: #9a9ca3;
+    --panel: rgba(20, 21, 24, 0.82);
+    --panel-border: rgba(255, 255, 255, 0.1);
+    --hover: rgba(255, 255, 255, 0.12);
+    --on: #6fa8ff;
+    --bad: #ff7a6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden;
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; }
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; }
+  #img, #video { grid-area: 1 / 1; max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; display: block; }
+  #img[hidden], #video[hidden] { display: none; }
+  /* The capture video must stay in the DOM (Safari) but out of sight unless Firefox needs it shown. */
+  #video.offscreen { position: fixed; width: 2px; height: 2px; opacity: 0; pointer-events: none; left: 0; top: 0; }
+  #empty { grid-area: 1 / 1; color: var(--muted); text-align: center; padding: 16px; }
+  #empty .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 8px; animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+  body.preview #img { filter: saturate(0.9); }
+
+  .chrome { position: fixed; opacity: 0; transition: opacity 0.18s; pointer-events: none; }
+  body:hover .chrome, body.show-ui .chrome, .chrome:focus-within { opacity: 1; pointer-events: auto; }
+  #bar { top: 8px; right: 8px; display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--panel); border: 1px solid var(--panel-border); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+  #nav { bottom: 8px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 10px; background: var(--panel); border: 1px solid var(--panel-border); }
+  #nav[hidden] { display: none; }
+  #counter { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); }
+  button { all: unset; cursor: pointer; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--fg); }
+  button:hover { background: var(--hover); }
+  button:focus-visible { outline: 2px solid var(--on); outline-offset: -2px; }
+  button[aria-pressed="true"] { color: var(--on); }
+  button[hidden] { display: none; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  #badge { position: fixed; top: 10px; left: 10px; padding: 2px 8px; border-radius: 999px; background: var(--panel); border: 1px solid var(--panel-border); font-size: 11px; color: var(--muted); pointer-events: none; }
+  #badge[hidden] { display: none; }
+  #badge.bad { color: var(--bad); }
+  #toast { position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); padding: 8px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--panel-border); text-align: center; transition: opacity 0.2s; }
+  #toast[hidden] { display: block; opacity: 0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="empty"><span class="dot"></span>Waiting for the next image…</div>
+  <img id="img" alt="Most recent generated image" hidden>
+  <video id="video" class="offscreen" muted playsinline autoplay></video>
+</div>
+
+<div id="badge" hidden></div>
+
+<div id="bar" class="chrome" role="toolbar" aria-label="Viewer controls">
+  <button id="btn-live" title="Show live sampling previews (L)" aria-pressed="true">
+    <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+  </button>
+  <button id="btn-pin" title="Keep on top (picture-in-picture) (P)" aria-pressed="false">
+    <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg>
+  </button>
+  <button id="btn-open" title="Open full size in a new tab (O)">
+    <svg viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>
+  </button>
+  <button id="btn-full" title="Fullscreen (F)">
+    <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  </button>
+</div>
+
+<div id="nav" class="chrome" hidden>
+  <button id="btn-prev" title="Previous in batch (←)"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+  <span id="counter"></span>
+  <button id="btn-next" title="Next in batch (→)"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+</div>
+
+<div id="toast" role="status" hidden></div>
+
+<script>
+(() => {
+  "use strict";
+
+  const CHANNEL = "comfy-popout";
+  const params = new URLSearchParams(location.search);
+  const host = params.get("host") || "tab"; // tab | window | pip
+  // Works at /extensions/<name>/viewer.html, including behind a sub-path proxy.
+  const base = location.pathname.split("/extensions/")[0].replace(/\/$/, "");
+
+  const $ = (id) => document.getElementById(id);
+  const img = $("img"), video = $("video"), empty = $("empty");
+  const badge = $("badge"), toastEl = $("toast"), nav = $("nav"), counter = $("counter");
+  const btnLive = $("btn-live"), btnPin = $("btn-pin"), btnOpen = $("btn-open"), btnFull = $("btn-full");
+
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("comfy-popout:" + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem("comfy-popout:" + k, JSON.stringify(v)); } catch {} },
+  };
+
+  const state = {
+    images: [],        // current batch [{filename, subfolder, type}]
+    key: "",
+    index: 0,
+    ts: 0,             // time of the current result, so older ones never replace it
+    live: store.get("live", true),
+    seen: new Set(),   // prompt ids already shown (avoids history reverting a newer result)
+    previewUrl: null,
+  };
+
+  // ------------------------------------------------------------ display
+
+  const viewUrl = (im) => {
+    const q = new URLSearchParams({ filename: im.filename, subfolder: im.subfolder || "", type: im.type || "output" });
+    return `${base}/view?${q}`;
+  };
+  const keyOf = (ims) => ims.map((i) => `${i.type}/${i.subfolder}/${i.filename}`).join("|");
+
+  let loadToken = 0;
+  function show(src, { preview = false } = {}) {
+    const token = ++loadToken;
+    const loader = new Image();
+    loader.decoding = "async";
+    loader.onload = () => {
+      if (token !== loadToken) return;
+      img.src = src;
+      img.hidden = false;
+      empty.hidden = true;
+      document.body.classList.toggle("preview", preview);
+      if (!preview && state.previewUrl) { URL.revokeObjectURL(state.previewUrl); state.previewUrl = null; }
+      pip.draw(loader);
+    };
+    loader.src = src;
+  }
+
+  function render() {
+    const im = state.images[state.index];
+    if (!im) return;
+    show(viewUrl(im));
+    document.title = `${im.filename} · Latest image`;
+    nav.hidden = state.images.length < 2;
+    counter.textContent = `${state.index + 1} / ${state.images.length}`;
+  }
+
+  function setResult(images, { promptId = null, ts = Date.now() } = {}) {
+    images = (images || []).filter((i) => i && i.filename);
+    if (!images.length || ts < state.ts) return;
+    if (promptId) state.seen.add(promptId);
+    const key = keyOf(images);
+    if (key === state.key) return;
+    state.key = key;
+    state.images = images;
+    state.index = 0;
+    state.ts = ts;
+    render();
+  }
+
+  function showPreview(blob) {
+    if (!state.live || !(blob instanceof Blob)) return;
+    const url = URL.createObjectURL(blob);
+    const old = state.previewUrl;
+    state.previewUrl = url;
+    show(url, { preview: true });
+    if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+  }
+
+  function step(delta) {
+    const n = state.images.length;
+    if (n < 2) return;
+    state.index = (state.index + delta + n) % n;
+    render();
+  }
+
+  let toastTimer = 0;
+  function toast(text, ms = 4000) {
+    toastEl.textContent = text;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toastEl.hidden = true), ms);
+  }
+
+  // ------------------------------------------------------------ sources
+
+  // 1) The ComfyUI tab relays results and live previews over a BroadcastChannel.
+  const channel = "BroadcastChannel" in window ? new BroadcastChannel(CHANNEL) : null;
+  if (channel) {
+    channel.onmessage = ({ data }) => {
+      if (data?.type === "images") setResult(data.images, { promptId: data.prompt_id, ts: data.ts });
+      else if (data?.type === "preview") showPreview(data.blob);
+    };
+    channel.postMessage({ type: "hello", first: true });
+    setInterval(() => channel.postMessage({ type: "hello" }), 5000);
+  }
+
+  // 2) The server's history: catches results from any client (other tabs, the API,
+  //    other devices) and keeps working when the ComfyUI tab is closed.
+  let historyBusy = false;
+  async function refreshHistory() {
+    if (historyBusy) return;
+    historyBusy = true;
+    try {
+      const res = await fetch(`${base}/history?max_items=1`, { cache: "no-store" });
+      if (!res.ok) return;
+      const history = await res.json();
+      const [promptId, entry] = Object.entries(history).pop() || [];
+      if (!entry || state.seen.has(promptId)) return;
+      // If the workflow has Pop Out Image nodes, only their images count.
+      const graph = (entry.prompt && entry.prompt[2]) || {};
+      const popOutIds = new Set(Object.keys(graph).filter((id) => graph[id]?.class_type === "PopOutImage"));
+      let images = [];
+      for (const [id, out] of Object.entries(entry.outputs || {})) {
+        if (popOutIds.size && !popOutIds.has(id)) continue;
+        if (out?.images?.length) images = out.images; // last matching output node wins
+      }
+      if (images.length) {
+        state.seen.add(promptId);
+        setResult(images, { promptId, ts: Math.max(Date.now() - 1, state.ts) });
+      }
+    } catch {
+      /* server unreachable: the websocket badge already says so */
+    } finally {
+      historyBusy = false;
+    }
+  }
+
+  // 3) The websocket tells us when the queue changes (broadcast to every client),
+  //    which is our cue to check history.
+  let ws = null, retry = 0, pollTimer = 0, debounce = 0;
+  function setBadge(text, bad) {
+    badge.hidden = !text;
+    badge.textContent = text || "";
+    badge.classList.toggle("bad", !!bad);
+  }
+  function connect() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    try {
+      ws = new WebSocket(`${proto}://${location.host}${base}/ws`);
+    } catch {
+      scheduleReconnect();
+      return;
+    }
+    ws.onopen = () => {
+      retry = 0;
+      setBadge("");
+      clearInterval(pollTimer);
+      refreshHistory();
+    };
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== "string") return;
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type === "status" || msg.type === "execution_success") {
+        clearTimeout(debounce);
+        debounce = setTimeout(refreshHistory, 150);
+      }
+    };
+    ws.onclose = () => {
+      setBadge("Reconnecting…", true);
+      scheduleReconnect();
+    };
+    ws.onerror = () => ws.close();
+  }
+  function scheduleReconnect() {
+    clearInterval(pollTimer);
+    pollTimer = setInterval(refreshHistory, 5000); // keep trying the plain HTTP route meanwhile
+    setTimeout(connect, Math.min(30000, 1000 * 2 ** retry++));
+  }
+
+  // ------------------------------------------------------------ keep on top (video PiP)
+  // Draws the image onto a canvas, streams it into a <video> and puts that video
+  // into the browser's picture-in-picture window, which stays above other windows.
+  const pip = (() => {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    let stream = null, current = null, keepAlive = 0, firefoxMode = false;
+    const MAX = 1280;
+
+    function paint() {
+      if (!stream || !current) return;
+      const s = Math.min(1, MAX / Math.max(current.naturalWidth, current.naturalHeight));
+      const w = Math.max(2, Math.round(current.naturalWidth * s));
+      const h = Math.max(2, Math.round(current.naturalHeight * s));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      ctx.drawImage(current, 0, 0, w, h);
+    }
+    function draw(source) {
+      current = source;
+      paint();
+    }
+    const active = () => !!stream && (firefoxMode || document.pictureInPictureElement === video ||
+      video.webkitPresentationMode === "picture-in-picture");
+
+    function stop() {
+      clearInterval(keepAlive);
+      stream?.getTracks().forEach((t) => t.stop());
+      stream = null;
+      video.srcObject = null;
+      if (firefoxMode) {
+        firefoxMode = false;
+        video.hidden = false;
+        video.classList.add("offscreen");
+        video.controls = false;
+        img.hidden = !img.src;
+      }
+      btnPin.setAttribute("aria-pressed", "false");
+    }
+
+    async function toggle() {
+      if (active()) {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture().catch(() => {});
+        else if (video.webkitPresentationMode === "picture-in-picture") video.webkitSetPresentationMode("inline");
+        stop();
+        return;
+      }
+      if (!canvas.captureStream) {
+        toast("This browser can't keep the image on top. Use your OS's always-on-top tool instead.");
+        return;
+      }
+      if (!current && img.src && img.complete) current = img;
+      if (!current) { toast("Waiting for an image first."); return; }
+
+      stream = canvas.captureStream();
+      paint();
+      keepAlive = setInterval(paint, 1000); // some browsers pause a stream that never repaints
+      video.srcObject = stream;
+      const ready = video.readyState >= 1 ? Promise.resolve()
+        : new Promise((r) => { video.addEventListener("loadedmetadata", r, { once: true }); setTimeout(r, 1500); });
+      video.play().catch(() => {});
+      await ready;
+
+      try {
+        if (video.requestPictureInPicture && document.pictureInPictureEnabled) {
+          await video.requestPictureInPicture();
+        } else if (video.webkitSupportsPresentationMode && video.webkitSupportsPresentationMode("picture-in-picture")) {
+          video.webkitSetPresentationMode("picture-in-picture");
+        } else {
+          // Firefox has no script API for PiP, but shows its own PiP button on videos.
+          firefoxMode = true;
+          video.classList.remove("offscreen");
+          video.controls = false;
+          img.hidden = true;
+          toast("Hover the image and click the browser's Picture-in-Picture button, or right-click → Watch in Picture-in-Picture.", 9000);
+        }
+        btnPin.setAttribute("aria-pressed", "true");
+      } catch (err) {
+        stop();
+        toast("Picture-in-picture was refused: " + (err?.message || err));
+      }
+    }
+
+    video.addEventListener("leavepictureinpicture", stop);
+    video.addEventListener("webkitpresentationmodechanged", () => {
+      if (video.webkitPresentationMode === "inline" && !firefoxMode) stop();
+    });
+    return { draw, toggle };
+  })();
+
+  // ------------------------------------------------------------ controls
+
+  function setLive(on) {
+    state.live = on;
+    store.set("live", on);
+    btnLive.setAttribute("aria-pressed", String(on));
+    if (!on && document.body.classList.contains("preview")) render();
+  }
+  setLive(state.live);
+
+  function openFull() {
+    const im = state.images[state.index];
+    if (im) window.open(viewUrl(im), "_blank", "noopener");
+  }
+
+  function toggleFullscreen() {
+    const d = document;
+    if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    else {
+      const el = d.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (req) Promise.resolve(req.call(el)).catch(() => {});
+    }
+  }
+  const canFullscreen = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+
+  // Already floating in an always-on-top window: pinning is pointless there.
+  btnPin.hidden = host === "pip";
+  btnFull.hidden = !canFullscreen || host === "pip";
+
+  btnLive.onclick = () => setLive(!state.live);
+  btnPin.onclick = () => pip.toggle();
+  btnOpen.onclick = openFull;
+  btnFull.onclick = toggleFullscreen;
+  $("btn-prev").onclick = () => step(-1);
+  $("btn-next").onclick = () => step(1);
+  img.addEventListener("dblclick", toggleFullscreen);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === "arrowleft") step(-1);
+    else if (k === "arrowright") step(1);
+    else if (k === "l") setLive(!state.live);
+    else if (k === "p" && !btnPin.hidden) pip.toggle();
+    else if (k === "o") openFull();
+    else if (k === "f" && !btnFull.hidden) toggleFullscreen();
+    else return;
+    e.preventDefault();
+  });
+
+  // Touch: tap shows/hides the controls, swipe steps through a batch.
+  let touchX = null, uiTimer = 0;
+  document.addEventListener("touchstart", (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+  document.addEventListener("touchend", (e) => {
+    if (touchX === null) return;
+    const dx = e.changedTouches[0].clientX - touchX;
+    touchX = null;
+    if (Math.abs(dx) > 50) { step(dx < 0 ? 1 : -1); return; }
+    if (e.target.closest("button")) return;
+    document.body.classList.toggle("show-ui");
+    clearTimeout(uiTimer);
+    uiTimer = setTimeout(() => document.body.classList.remove("show-ui"), 4000);
+  }, { passive: true });
+
+  // Remember the window size so the next pop-out opens the same size.
+  let sizeTimer = 0;
+  addEventListener("resize", () => {
+    if (host === "tab") return;
+    clearTimeout(sizeTimer);
+    sizeTimer = setTimeout(() => store.set("size", { w: innerWidth, h: innerHeight }), 300);
+  });
+
+  refreshHistory();
+  connect();
+})();
+</script>
+</body>
+</html>

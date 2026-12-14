@@ -1,0 +1,14 @@
+[project]
+name = "comfyui-popout"
+description = "Pop-out window (always-on-top where supported) that shows the most recent generated image, with live sampling previews and an optional Pop Out Image node."
+version = "1.1.0"
+license = { file = "LICENSE" }
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/ColJLHome/ComfyUI-Popout"
+
+[tool.comfy]
+PublisherId = ""
+DisplayName = "ComfyUI-Popout"
+Icon = ""
